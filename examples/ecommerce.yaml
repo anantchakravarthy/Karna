@@ -1,0 +1,206 @@
+# Karna Example — E-Commerce Platform Threat Model
+# Save this and run: karna analyze --file examples/ecommerce.yaml
+
+system:
+  name: "ShopSecure E-Commerce Platform"
+  description: >
+    A modern e-commerce platform with a React SPA frontend,
+    Node.js API gateway, Python microservices, PostgreSQL database,
+    Redis cache, and Stripe payment integration. The platform handles
+    PCI DSS card data and personally identifiable information (PII).
+
+components:
+  - id: spa_frontend
+    name: React SPA Frontend
+    type: web_application
+    technology: React 18 + TypeScript
+    trust_zone: untrusted
+    data_sensitivity: public
+    entry_point: true
+    description: Single-page app served via CloudFront CDN
+
+  - id: api_gateway
+    name: API Gateway
+    type: api_gateway
+    technology: "Node.js 20 + Express 4.18"
+    trust_zone: dmz
+    data_sensitivity: confidential
+    entry_point: true
+    description: Central API gateway with rate limiting, JWT validation, CORS
+
+  - id: auth_service
+    name: Authentication Service
+    type: microservice
+    technology: "Python 3.12 + FastAPI"
+    trust_zone: trusted
+    data_sensitivity: restricted
+    description: User auth, JWT issuance, OAuth2/OIDC, password hashing (Argon2)
+
+  - id: product_service
+    name: Product Catalog Service
+    type: microservice
+    technology: "Python 3.12 + Django 5.0"
+    trust_zone: trusted
+    data_sensitivity: internal
+    description: Product CRUD, search (Elasticsearch), inventory management
+
+  - id: order_service
+    name: Order Management Service
+    type: microservice
+    technology: "Python 3.12 + FastAPI"
+    trust_zone: trusted
+    data_sensitivity: confidential
+    description: Order processing, cart management, order history
+
+  - id: payment_service
+    name: Payment Processing Service
+    type: microservice
+    technology: "Python 3.12 + FastAPI"
+    trust_zone: restricted
+    data_sensitivity: restricted
+    description: Stripe integration, payment intents, PCI DSS scope
+
+  - id: postgres_db
+    name: PostgreSQL Database
+    type: database
+    technology: "PostgreSQL 16 (RDS)"
+    trust_zone: restricted
+    data_sensitivity: restricted
+    description: Primary store — users, orders, products, PII, payment records
+
+  - id: redis_cache
+    name: Redis Cache
+    type: cache
+    technology: "Redis 7 (ElastiCache)"
+    trust_zone: trusted
+    data_sensitivity: confidential
+    description: Session store, rate limiting counters, query cache
+
+  - id: stripe_api
+    name: Stripe Payment API
+    type: external_service
+    technology: "Stripe API v2024-10"
+    trust_zone: untrusted
+    data_sensitivity: restricted
+    description: Third-party payment processor — tokenized card data only
+
+  - id: cdn
+    name: CloudFront CDN
+    type: cdn
+    technology: "AWS CloudFront"
+    trust_zone: untrusted
+    data_sensitivity: public
+    entry_point: true
+    description: Static asset delivery and DDoS protection
+
+data_flows:
+  - id: flow_user_to_cdn
+    from: cdn
+    to: spa_frontend
+    protocol: HTTPS
+    data: "Static assets (JS, CSS, images)"
+    authenticated: false
+    encrypted: true
+
+  - id: flow_spa_to_api
+    from: spa_frontend
+    to: api_gateway
+    protocol: HTTPS
+    data: "API requests, JWT tokens, user input"
+    authenticated: true
+    encrypted: true
+
+  - id: flow_api_to_auth
+    from: api_gateway
+    to: auth_service
+    protocol: gRPC
+    data: "Auth tokens, credentials, user profiles"
+    authenticated: true
+    encrypted: true
+
+  - id: flow_api_to_products
+    from: api_gateway
+    to: product_service
+    protocol: HTTP
+    data: "Product queries, search terms"
+    authenticated: true
+    encrypted: false
+    description: "RISK: Unencrypted internal traffic"
+
+  - id: flow_api_to_orders
+    from: api_gateway
+    to: order_service
+    protocol: gRPC
+    data: "Order data, cart contents"
+    authenticated: true
+    encrypted: true
+
+  - id: flow_orders_to_payments
+    from: order_service
+    to: payment_service
+    protocol: gRPC
+    data: "Payment intents, order amounts"
+    authenticated: true
+    encrypted: true
+
+  - id: flow_payment_to_stripe
+    from: payment_service
+    to: stripe_api
+    protocol: HTTPS
+    data: "Tokenized card data, payment intents"
+    authenticated: true
+    encrypted: true
+
+  - id: flow_auth_to_db
+    from: auth_service
+    to: postgres_db
+    protocol: TCP
+    data: "User credentials, profiles, sessions"
+    authenticated: true
+    encrypted: true
+
+  - id: flow_products_to_db
+    from: product_service
+    to: postgres_db
+    protocol: TCP
+    data: "Product data, inventory levels"
+    authenticated: true
+    encrypted: true
+
+  - id: flow_orders_to_db
+    from: order_service
+    to: postgres_db
+    protocol: TCP
+    data: "Order records, transaction logs"
+    authenticated: true
+    encrypted: true
+
+  - id: flow_api_to_redis
+    from: api_gateway
+    to: redis_cache
+    protocol: TCP
+    data: "Session tokens, rate limit counters"
+    authenticated: false
+    encrypted: false
+    description: "RISK: Unauthenticated, unencrypted Redis access"
+
+trust_boundaries:
+  - id: tb_internet
+    name: Internet / External
+    zone: untrusted
+    components: [spa_frontend, stripe_api, cdn]
+
+  - id: tb_dmz
+    name: DMZ / Edge Network
+    zone: dmz
+    components: [api_gateway]
+
+  - id: tb_internal
+    name: Internal Services
+    zone: trusted
+    components: [auth_service, product_service, order_service, redis_cache]
+
+  - id: tb_restricted
+    name: PCI / Restricted Zone
+    zone: restricted
+    components: [payment_service, postgres_db]
